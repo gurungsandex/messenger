@@ -259,6 +259,9 @@ jobs:
           - os: macos-latest
             rid: osx-arm64
     runs-on: ${{ matrix.os }}
+    env:
+      WINDOWS_CODE_SIGN_CERT: ${{ secrets.WINDOWS_CODE_SIGN_CERT }}
+      APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
     steps:
       - uses: actions/checkout@v4
 
@@ -299,7 +302,7 @@ jobs:
       # no installer project in this repo yet, only the raw self-contained publish output
       # above.
       - name: "Placeholder: sign Windows binaries"
-        if: ${{ matrix.os == 'windows-latest' && secrets.WINDOWS_CODE_SIGN_CERT != '' }}
+        if: ${{ matrix.os == 'windows-latest' && env.WINDOWS_CODE_SIGN_CERT != '' }}
         shell: bash
         run: |
           echo "Would run: signtool sign /f \$WINDOWS_CODE_SIGN_CERT /fd SHA256 /tr <timestamp-url> /td SHA256 publish/${{ matrix.rid }}/**/*.exe"
@@ -311,7 +314,7 @@ jobs:
       # packaging step and the codesign/notarytool calls both belong here once a Developer ID
       # is available.
       - name: "Placeholder: codesign and notarize macOS binaries"
-        if: ${{ matrix.os == 'macos-latest' && secrets.APPLE_DEVELOPER_ID != '' }}
+        if: ${{ matrix.os == 'macos-latest' && env.APPLE_DEVELOPER_ID != '' }}
         run: |
           echo "Would run: codesign --deep --force --options runtime --sign \"$APPLE_DEVELOPER_ID\" publish/${{ matrix.rid }}/Messenger.Client.Avalonia/Messenger.Client.Avalonia"
           echo "Would run: xcrun notarytool submit <bundle.zip> --apple-id ... --team-id ... --wait"
