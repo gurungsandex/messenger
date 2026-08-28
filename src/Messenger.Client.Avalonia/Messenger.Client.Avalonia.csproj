@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Cross-platform (Windows + macOS) equivalent of Messenger.Client.Wpf, built on Avalonia
+    instead of WPF. Shares the same ViewModels (Messenger.Client.Core.ViewModels) and the same
+    ApiClient/ChatHubClient services (Messenger.Client.Core) as the WPF app; only the Views
+    and app bootstrap differ.
+  -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    <RuntimeIdentifiers>win-x64;osx-x64;osx-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\**" Condition="Exists('Assets')" />
+  </ItemGroup>
+
+  <!--
+    Pinned to the 11.3.x line rather than the newer 12.x line: 12.1.1's source generators
+    (Avalonia.Generators, used to emit each view's InitializeComponent) target a Roslyn compiler
+    version newer than what ships with the .NET 8 SDK available on this machine (8.0.424,
+    Roslyn 4.11), so InitializeComponent silently never gets generated against 12.x here. 11.3.x
+    is the newest line confirmed to build cleanly against this SDK, and it is also the newest
+    line Avalonia.Diagnostics has published against, so pinning here keeps the whole Avalonia
+    package set on one consistent version.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.20" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.20" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.20" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.20" />
+    <PackageReference Include="Avalonia.Diagnostics" Version="11.3.20" Condition="'$(Configuration)' == 'Debug'" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Messenger.Contracts\Messenger.Contracts.csproj" />
+    <ProjectReference Include="..\Messenger.Client.Core\Messenger.Client.Core.csproj" />
+  </ItemGroup>
+
+</Project>

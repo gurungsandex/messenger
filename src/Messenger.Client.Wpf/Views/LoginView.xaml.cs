@@ -1,6 +1,6 @@
 using System.Windows.Controls;
 using System.Windows.Input;
-using Messenger.Client.Wpf.ViewModels;
+using Messenger.Client.Core.ViewModels;
 
 namespace Messenger.Client.Wpf.Views;
 

@@ -1,5 +1,5 @@
 using System.Windows;
-using Messenger.Client.Wpf.ViewModels;
+using Messenger.Client.Core.ViewModels;
 
 namespace Messenger.Client.Wpf;
 

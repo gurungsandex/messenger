@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Messenger.Contracts\Messenger.Contracts.csproj" />
+    <ProjectReference Include="..\Messenger.Client.Core\Messenger.Client.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>

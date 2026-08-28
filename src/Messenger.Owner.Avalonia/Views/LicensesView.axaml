@@ -1,0 +1,69 @@
+<UserControl x:Class="Messenger.Owner.Avalonia.Views.LicensesView"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel Margin="12">
+        <TextBlock DockPanel.Dock="Top" Text="{Binding ErrorMessage}" Foreground="Red" Margin="0,0,0,4" />
+        <TextBlock DockPanel.Dock="Top" Text="{Binding StatusMessage}" Foreground="Green" Margin="0,0,0,8" />
+
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button Content="Refresh" Command="{Binding RefreshCommand}" Padding="6,3" Margin="0,0,8,0" />
+            <Button Content="Revoke selected" Command="{Binding RevokeCommand}" Padding="6,3" />
+        </StackPanel>
+
+        <Border DockPanel.Dock="Bottom" BorderBrush="Gray" BorderThickness="1" Margin="0,8,0,0" Padding="8">
+            <StackPanel>
+                <TextBlock Text="Issue a licence" FontWeight="Bold" Margin="0,0,0,6" />
+                <WrapPanel>
+                    <StackPanel Margin="0,0,10,6" Width="180">
+                        <TextBlock Text="Customer" />
+                        <TextBox Text="{Binding Customer, Mode=TwoWay}" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,10,6" Width="100">
+                        <TextBlock Text="Max seats" />
+                        <NumericUpDown Value="{Binding MaxSeats, Mode=TwoWay}" Minimum="1" FormatString="0" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,10,6" Width="140">
+                        <TextBlock Text="Max file bytes" />
+                        <NumericUpDown Value="{Binding MaxFileBytes, Mode=TwoWay}" Minimum="0" FormatString="0" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,10,6" Width="120">
+                        <TextBlock Text="Sessions/user" />
+                        <NumericUpDown Value="{Binding MaxSessionsPerUser, Mode=TwoWay}" Minimum="1" FormatString="0" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,10,6" Width="120">
+                        <TextBlock Text="Sessions total" />
+                        <NumericUpDown Value="{Binding MaxSessionsTotal, Mode=TwoWay}" Minimum="1" FormatString="0" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,10,6" Width="120">
+                        <TextBlock Text="Idle timeout (s)" />
+                        <NumericUpDown Value="{Binding IdleTimeoutSeconds, Mode=TwoWay}" Minimum="0" FormatString="0" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,10,6" Width="120">
+                        <TextBlock Text="Grace period (d)" />
+                        <NumericUpDown Value="{Binding GracePeriodDays, Mode=TwoWay}" Minimum="0" FormatString="0" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,10,6" Width="100">
+                        <TextBlock Text="Valid days" />
+                        <NumericUpDown Value="{Binding ValidDays, Mode=TwoWay}" Minimum="1" FormatString="0" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,10,6" Width="240">
+                        <TextBlock Text="Features (comma-separated)" />
+                        <TextBox Text="{Binding Features, Mode=TwoWay}" Watermark="ad_sync,file_transfer,support_chat" />
+                    </StackPanel>
+                </WrapPanel>
+                <Button Content="Issue licence" Command="{Binding IssueCommand}" HorizontalAlignment="Left" Padding="6,3" Margin="0,6,0,0" />
+            </StackPanel>
+        </Border>
+
+        <DataGrid ItemsSource="{Binding Licenses}" SelectedItem="{Binding SelectedLicense}"
+                  AutoGenerateColumns="False" IsReadOnly="True">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Licence id" Binding="{Binding LicenseId}" />
+                <DataGridTextColumn Header="Customer" Binding="{Binding Customer}" />
+                <DataGridTextColumn Header="Not before" Binding="{Binding NotBefore}" />
+                <DataGridTextColumn Header="Not after" Binding="{Binding NotAfter}" />
+                <DataGridTextColumn Header="Revoked" Binding="{Binding Revoked}" />
+            </DataGrid.Columns>
+        </DataGrid>
+    </DockPanel>
+</UserControl>

@@ -41,6 +41,9 @@ secrets.json
 .env
 deploy/messenger.env
 
+# Local-machine compose overrides (e.g. port remaps for a host with its own services).
+deploy/*.local.yml
+
 # Key material and encrypted content. A committed escrow blob is an offline attack on the
 # passphrase, and it is the root of every key in the deployment.
 *.escrow
@@ -56,3 +59,6 @@ pgdata/
 
 # Local scratch run data (dev key stores, uploaded files, server logs)
 .rundata/
+
+# Local bootstrap tool output (generated vendor keys, eval licenses) — never commit these
+/bootstrap/

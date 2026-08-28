@@ -2,15 +2,23 @@
   "solution": {
     "path": "Messenger.sln",
     "projects": [
+      "src\\Messenger.Admin.Avalonia\\Messenger.Admin.Avalonia.csproj",
+      "src\\Messenger.Client.Avalonia\\Messenger.Client.Avalonia.csproj",
+      "src\\Messenger.Client.Core\\Messenger.Client.Core.csproj",
       "src\\Messenger.Contracts\\Messenger.Contracts.csproj",
       "src\\Messenger.Core\\Messenger.Core.csproj",
       "src\\Messenger.Crypto\\Messenger.Crypto.csproj",
       "src\\Messenger.Data\\Messenger.Data.csproj",
       "src\\Messenger.Licensing\\Messenger.Licensing.csproj",
       "src\\Messenger.Owner\\Messenger.Owner.csproj",
+      "src\\Messenger.Owner.Avalonia\\Messenger.Owner.Avalonia.csproj",
       "src\\Messenger.Server\\Messenger.Server.csproj",
+      "tests\\Messenger.Admin.Avalonia.Tests\\Messenger.Admin.Avalonia.Tests.csproj",
+      "tests\\Messenger.Client.Avalonia.Tests\\Messenger.Client.Avalonia.Tests.csproj",
+      "tests\\Messenger.Client.Core.Tests\\Messenger.Client.Core.Tests.csproj",
       "tests\\Messenger.Core.Tests\\Messenger.Core.Tests.csproj",
       "tests\\Messenger.Crypto.Tests\\Messenger.Crypto.Tests.csproj",
+      "tests\\Messenger.Owner.Avalonia.Tests\\Messenger.Owner.Avalonia.Tests.csproj",
       "tests\\Messenger.Server.Tests\\Messenger.Server.Tests.csproj"
     ]
   }

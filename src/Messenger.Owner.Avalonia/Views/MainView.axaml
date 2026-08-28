@@ -1,0 +1,13 @@
+<UserControl x:Class="Messenger.Owner.Avalonia.Views.MainView"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Messenger.Owner.Avalonia.Views">
+    <TabControl Margin="8">
+        <TabItem Header="Licences" DataContext="{Binding Licenses}">
+            <views:LicensesView />
+        </TabItem>
+        <TabItem Header="Support" DataContext="{Binding Support}">
+            <views:SupportView />
+        </TabItem>
+    </TabControl>
+</UserControl>
