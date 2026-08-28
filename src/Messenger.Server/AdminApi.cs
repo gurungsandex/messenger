@@ -66,10 +66,27 @@ public static class AdminApi
             // Seat enforcement happens at provisioning, not at login: an administrator must
             // learn they are out of seats when creating the account, not when the user is
             // turned away days later.
-            await license.EnsureSeatAvailableAsync(ct: ct);
+            //
+            // The count and the insert that actually consumes the seat must be one atomic
+            // step: wrapped in a transaction so EnsureSeatAvailableAsync's advisory lock
+            // (see LicenseEnforcementService) stays held until the row lands, closing the
+            // race two administrators racing the last free seat would otherwise hit.
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            try
+            {
+                await license.EnsureSeatAvailableAsync(ct: ct);
+            }
+            catch (MessengerException ex)
+            {
+                await transaction.RollbackAsync(ct);
+                return Problem(ex.Code, ex.Message);
+            }
 
             if (await db.Users.AnyAsync(u => u.Username == request.Username && u.DeletedAt == null, ct))
+            {
+                await transaction.RollbackAsync(ct);
                 return Problem(ErrorCode.UserAlreadyExists, "A user with that name already exists.");
+            }
 
             var user = new User
             {
@@ -84,12 +101,14 @@ public static class AdminApi
             try
             {
                 await db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
             }
             catch (DbUpdateException)
             {
                 // Lost the race against a concurrent create of the same username; the unique
                 // index did its job. Report it as the same conflict the upfront check
                 // reports, rather than an opaque 500.
+                await transaction.RollbackAsync(ct);
                 return Problem(ErrorCode.UserAlreadyExists, "A user with that name already exists.");
             }
 
@@ -131,11 +150,33 @@ public static class AdminApi
 
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == id && u.DeletedAt == null, ct);
             if (user is null) return Problem(ErrorCode.AccountNotFound, "User not found.");
-            if (target == UserStatus.Active && user.Status != UserStatus.Active)
-                await license.EnsureSeatAvailableAsync(user.Id, ct);
 
-            user.Status = target;
-            await db.SaveChangesAsync(ct);
+            if (target == UserStatus.Active && user.Status != UserStatus.Active)
+            {
+                // Same reasoning as the seat check on user creation: the count and the write
+                // that consumes the seat (the status flip below) must be one atomic step, or
+                // two administrators reactivating different accounts at the last free seat
+                // can both pass the check.
+                await using var transaction = await db.Database.BeginTransactionAsync(ct);
+                try
+                {
+                    await license.EnsureSeatAvailableAsync(user.Id, ct);
+                }
+                catch (MessengerException ex)
+                {
+                    await transaction.RollbackAsync(ct);
+                    return Problem(ex.Code, ex.Message);
+                }
+
+                user.Status = target;
+                await db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+            }
+            else
+            {
+                user.Status = target;
+                await db.SaveChangesAsync(ct);
+            }
 
             // Deactivation must take effect now, not when the user's session happens to
             // expire. Revoking is the difference between a policy and an enforcement.

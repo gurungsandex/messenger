@@ -268,6 +268,41 @@ app.Use(async (context, next) =>
 
 app.UseRateLimiter();
 
+// The negotiate request is a plain HTTP endpoint SignalR maps under the hub route, and it
+// used to be reachable with neither a credential nor a rate limit: ChatHub only aborts an
+// unauthenticated connection in OnConnectedAsync, by which point negotiate has already
+// handed transport/connection details to the caller, unmetered. Checked here, before routing
+// reaches the hub, so an unauthenticated or abusive caller is turned away at the same point
+// every other unauthenticated endpoint is.
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/hubs/chat/negotiate"))
+    {
+        var token = context.Request.Headers["X-Session-Token"].FirstOrDefault();
+        var device = context.Request.Headers["X-Device-Fingerprint"].FirstOrDefault();
+
+        if (string.IsNullOrEmpty(token) || string.IsNullOrEmpty(device))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsJsonAsync(
+                new ErrorDto(ErrorCode.SessionTokenInvalid, "Authentication required.", null));
+            return;
+        }
+
+        var sessions = context.RequestServices.GetRequiredService<SessionService>();
+        var validation = await sessions.ValidateAsync(token, device, SessionPolicy.Default);
+        if (!validation.IsValid)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsJsonAsync(
+                new ErrorDto(validation.ErrorCode ?? ErrorCode.SessionTokenInvalid, "Authentication failed.", null));
+            return;
+        }
+    }
+
+    await next();
+});
+
 // Roles must exist before the first request. A user with no roles can do nothing at all,
 // so seeding is part of startup rather than a migration the operator might skip.
 using (var scope = app.Services.CreateScope())
@@ -302,14 +337,17 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("ready"),
 });
-app.MapHub<ChatHub>("/hubs/chat");
+// "login" rather than "admin": negotiate is reached before any session is known to be valid,
+// the same position the login endpoint is in, so it gets the same tight per-IP limit rather
+// than the looser one meant for already-authenticated traffic.
+app.MapHub<ChatHub>("/hubs/chat").RequireRateLimiting("login");
 app.MapAdminApi();
 app.MapConversationApi();
 app.MapFileApi();
 
 app.MapPost("/api/auth/login", async (
     LoginRequest request, AuthService auth, SessionService sessions,
-    LicenseEnforcementService license, HttpContext http, CancellationToken ct) =>
+    LicenseEnforcementService license, MessengerDbContext db, HttpContext http, CancellationToken ct) =>
 {
     var ip = http.Connection.RemoteIpAddress?.ToString();
     var result = await auth.AuthenticateAsync(request.Username, request.Password, ip, ct);
@@ -328,6 +366,12 @@ app.MapPost("/api/auth/login", async (
 
     // Licence limits are applied only after the credential check passes. Checking first
     // would let an unauthenticated caller probe the deployment's seat and session usage.
+    //
+    // The count (inside AuthoriseLoginAsync) and the write (CreateAsync's session insert)
+    // must be one atomic step, not two -- otherwise two logins racing at exactly the last
+    // free session slot can both read "under the limit" before either has committed. The
+    // transaction is what keeps AuthoriseLoginAsync's advisory lock held across both.
+    await using var transaction = await db.Database.BeginTransactionAsync(ct);
     SessionPolicy policy;
     try
     {
@@ -335,6 +379,7 @@ app.MapPost("/api/auth/login", async (
     }
     catch (MessengerException ex)
     {
+        await transaction.RollbackAsync(ct);
         return Results.Json(new ErrorDto(ex.Code, ex.Message, null),
             statusCode: StatusCodes.Status403Forbidden);
     }
@@ -342,6 +387,7 @@ app.MapPost("/api/auth/login", async (
     var (token, session) = await sessions.CreateAsync(
         user, request.DeviceFingerprint, request.DeviceName, ip,
         AuthMethod.Password, policy, ct);
+    await transaction.CommitAsync(ct);
 
     return Results.Ok(new LoginResponse(
         token, user.Id, user.DisplayName, session.ExpiresAt,

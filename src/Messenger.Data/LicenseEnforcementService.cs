@@ -21,6 +21,35 @@ public sealed class LicenseEnforcementService(
 {
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
+    // Arbitrary, fixed keys for pg_advisory_xact_lock: one per independently-enforced limit,
+    // so a login racing another login doesn't block a seat activation racing another seat
+    // activation, only contends with the same check. Values just need to be distinct and
+    // stable across the process.
+    private const long SessionLimitLockKey = 0x4C6963656E7331; // "Licens1"
+    private const long SeatLimitLockKey = 0x4C6963656E7332; // "Licens2"
+
+    /// <summary>
+    /// Serialises the count-then-decide below against every other caller checking the same
+    /// limit, closing the race a plain count-then-write leaves open: two callers can both
+    /// read a count under the limit before either has committed the row that would push it
+    /// over. Held only for the remainder of the caller's ambient transaction, which the
+    /// caller must keep open until the row it decided to write has actually been written --
+    /// releasing it any earlier (e.g. by not wrapping the write in a transaction at all)
+    /// reopens the race this exists to close.
+    ///
+    /// SQLite -- used only by the unit suite -- has no advisory locks and needs none: EF's
+    /// SQLite provider serialises all writers onto one shared connection already, which is
+    /// precisely why the concurrent-race tests for this path require the real database
+    /// (see PostgresIntegrationTests.cs) to reproduce the race at all.
+    /// </summary>
+    private async Task AcquireLimitLockAsync(long key, CancellationToken ct)
+    {
+        if (db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({key})", ct);
+        }
+    }
+
     public async Task<LicenseStatus> GetStatusAsync(CancellationToken ct = default)
     {
         var record = await db.Licenses
@@ -106,6 +135,13 @@ public sealed class LicenseEnforcementService(
         var payload = status.Payload!;
         var now = _time.GetUtcNow();
 
+        // Locked before the count so no second caller can read the same "under the limit"
+        // snapshot until this one has either committed its new session or rolled back. The
+        // caller (the login endpoint) opens the ambient transaction this lock lives in and
+        // keeps it open through the session insert, exactly the way EnsureSeatAvailableAsync
+        // requires of its caller below.
+        await AcquireLimitLockAsync(SessionLimitLockKey, ct);
+
         var totalActive = await db.Sessions.CountAsync(
             s => s.RevokedAt == null && s.ExpiresAt > now, ct);
         if (totalActive >= payload.MaxSessionsTotal)
@@ -132,6 +168,11 @@ public sealed class LicenseEnforcementService(
     {
         var status = await GetStatusAsync(ct);
         if (status.Payload is null) return;
+
+        // See AcquireLimitLockAsync: the caller must keep its transaction open through the
+        // write that consumes the seat (the user insert or activation), or this lock is
+        // released before it has protected anything.
+        await AcquireLimitLockAsync(SeatLimitLockKey, ct);
 
         var activeSeats = await db.Users.CountAsync(
             u => u.Status == UserStatus.Active && u.DeletedAt == null

@@ -4,17 +4,23 @@ A private, self-hosted corporate IM platform for LAN/WAN/enterprise networks. In
 1:1 chat, group chat, file transfer, and presence, with no cloud dependency and no
 third-party message relay. All customer data stays on customer infrastructure.
 
-> **Status: server-side complete, reviewed, and deployable; Owner tier and both WPF apps now
-> written against the tested API; Windows packaging not started.** Tests pass, including
-> end-to-end HTTP tests and a PostgreSQL-backed integration suite. The server ships with a
-> container image and a systemd unit, both smoke-tested in CI against a real database. The
-> Owner tier (vendor licensing/telemetry/support) is a runnable, cross-platform ASP.NET Core
-> service, built and smoke-tested end to end. The Admin console and end-user client are
-> complete WPF applications written against the real REST/SignalR contracts — but WPF only
-> builds and runs on Windows, so **neither has been compiled, run, or exercised by hand**;
-> that verification still needs to happen on a Windows machine. LDAPS binding, Kerberos/NTLM
-> SSO, TPM/DPAPI-NG key stores, the Windows Service host, and MSI installers remain **not
-> implemented**. See [What is and isn't built](#what-is-and-isnt-built).
+> **Status: server-side complete, reviewed, and deployable; Owner, Admin, and Client tiers now
+> ship as both WPF (Windows-only) and Avalonia (Windows + macOS) apps; installers/code signing
+> not started.** Tests pass, including end-to-end HTTP tests and a PostgreSQL-backed
+> integration suite. The server ships with a container image and a systemd unit, both
+> smoke-tested in CI against a real database. The Owner tier (vendor licensing/telemetry/
+> support) is a runnable, cross-platform ASP.NET Core service, built and smoke-tested end to
+> end. The Admin console and end-user client exist twice over: as WPF applications (Windows
+> only, written against the real REST/SignalR contracts but **never compiled, run, or
+> exercised by hand** — that still needs a Windows machine), and as new **Avalonia**
+> applications (`Messenger.Client.Avalonia`, `Messenger.Admin.Avalonia`) that build and run on
+> both Windows and macOS. A third, net-new **Avalonia Owner UI** (`Messenger.Owner.Avalonia`)
+> gives the previously headless Owner tier a client too. All three Avalonia apps build in CI on
+> Linux, macOS, and Windows, and are covered by headless (`Avalonia.Headless`) smoke tests —
+> but like the WPF apps, **none of the three has been hand-verified on a real GUI** by a human
+> yet. LDAPS binding, Kerberos/NTLM SSO, TPM/DPAPI-NG key stores, the Windows Service host, and
+> signed installers remain **not implemented**. See
+> [What is and isn't built](#what-is-and-isnt-built).
 
 ## Confirmed decisions
 
@@ -24,7 +30,7 @@ The four decisions flagged for confirmation in the build spec have been settled:
 | --- | --- |
 | Encryption at rest | **Server-side with admin-recoverable keys.** Enables compliance archiving, eDiscovery, admin search, and server-side AV scanning. Explicitly *not* E2EE. See [ADR-0002](docs/adr/0002-encryption-model.md). |
 | Stack | **.NET 8 / C#**, ASP.NET Core + SignalR server, WPF clients, **PostgreSQL 16**. See [ADR-0001](docs/adr/0001-stack.md). |
-| Client platforms | **Windows-only for v1**, WPF. Windows 10 1809+ / 11 / Server 2019+. |
+| Client platforms | **Windows-only for v1, WPF**, was the original decision. Now superseded in practice: WPF (Windows 10 1809+ / 11 / Server 2019+) ships alongside new cross-platform **Avalonia** apps (Windows + macOS) for all three tiers — Client, Admin, and Owner — sharing the same `Messenger.Client.Core` services and ViewModels. WPF is kept, not replaced; Avalonia is the cross-platform option going forward. |
 | Topology | **Single server for v1.** HA/clustering deferred. In-process SignalR, no backplane. See [ADR-0003](docs/adr/0003-topology.md). |
 
 The encryption choice is the consequential one: **an administrator with server access can
@@ -68,9 +74,13 @@ messenger/
 │   ├── Messenger.Server/          ASP.NET Core host, SignalR hubs, REST admin + conversation + file APIs
 │   ├── Messenger.Licensing/       Licence parsing, Ed25519 verification, grace handling
 │   ├── Messenger.Owner/           Vendor licensing/telemetry/support service (cross-platform, smoke-tested)
+│   ├── Messenger.Client.Core/     Shared services + ViewModels used by both WPF and Avalonia clients
 │   ├── Messenger.Server.Service/  Windows Service wrapper            (not built)
 │   ├── Messenger.Client.Wpf/      End-user Windows app               (written, untested — Windows-only)
-│   └── Messenger.Admin.Wpf/       IT admin management console        (written, untested — Windows-only)
+│   ├── Messenger.Admin.Wpf/       IT admin management console        (written, untested — Windows-only)
+│   ├── Messenger.Client.Avalonia/ End-user app, cross-platform        (headless-smoke-tested, not hand-verified)
+│   ├── Messenger.Admin.Avalonia/  IT admin console, cross-platform    (headless-smoke-tested, not hand-verified)
+│   └── Messenger.Owner.Avalonia/  Owner-tier UI, cross-platform, net-new (headless-smoke-tested, not hand-verified)
 ├── tests/                         Unit, integration, and end-to-end test projects
 ├── tools/Messenger.Bootstrap/     First-run provisioning: evaluation licence, first admin
 ├── deploy/                        systemd unit and config examples   (WiX installers not built)
@@ -123,6 +133,9 @@ Each phase delivers runnable code with tests. Nothing is marked complete while i
 | **Owner tier**: licence issuance/revocation, telemetry ingest, support chat hub | **Built, smoke-tested** — cross-platform ASP.NET Core service (`Messenger.Owner`); own database, own escrowed vendor Ed25519 keypair. First operator account is bootstrapped from `OWNER_BOOTSTRAP_USERNAME`/`OWNER_BOOTSTRAP_PASSWORD` on first start, the same non-network-reachable pattern `tools/Messenger.Bootstrap` uses for the customer server's first admin. |
 | **WPF client** (`Messenger.Client.Wpf`) | **Written, compiles cross-targeted; not run** — login, conversation list, chat, file transfer, presence, forced password change. Starting a direct conversation searches `GET /api/users`, a non-admin directory endpoint added in this pass. |
 | **WPF admin console** (`Messenger.Admin.Wpf`) | **Written, compiles cross-targeted; not run** — dashboard, users, groups (including rename/enable-disable/delete), sessions, audit + chain verification, licence install, directory sync trigger. |
+| **Avalonia client** (`Messenger.Client.Avalonia`) | **Built, headless-smoke-tested; not hand-verified** — cross-platform (Windows + macOS) port of the WPF client, sharing ViewModels and services from `Messenger.Client.Core`. Builds and passes `Avalonia.Headless` smoke tests in CI on Linux, macOS, and Windows; no human has clicked through it on a real GUI. |
+| **Avalonia admin console** (`Messenger.Admin.Avalonia`) | **Built, headless-smoke-tested; not hand-verified** — cross-platform port of the WPF admin console, same caveat as above. |
+| **Avalonia Owner UI** (`Messenger.Owner.Avalonia`) | **Built, headless-smoke-tested; not hand-verified** — net-new, not a port (the Owner tier had no UI before this pass). Minimal license list/issue/revoke screen and a basic support-chat view against `SupportHub`. |
 | **LDAPS wire binding** | **Not built** — engine is complete behind `IDirectoryProvider`; needs a domain controller |
 | **Kerberos / NTLM SSO** | **Not built** — local Argon2id auth works |
 | **DPAPI-NG / TPM / PKCS#11 key stores** | **Not built** — abstraction and escrow complete; shipped provider is development-only |
@@ -166,6 +179,21 @@ dotnet run --project src/Messenger.Client.Wpf     # $env:MESSENGER_SERVER_URL if
 dotnet run --project src/Messenger.Admin.Wpf
 ```
 
+On Windows or macOS, the cross-platform Avalonia apps run straight from
+`Messenger.CrossPlatform.slnf` — no separate workload needed:
+
+```bash
+export MESSENGER_SERVER_URL=https://localhost:8443        # omit if the server is on this machine
+export MESSENGER_OWNER_SERVER_URL=https://localhost:8543  # Owner tier, if you're running it
+
+dotnet run --project src/Messenger.Client.Avalonia
+dotnet run --project src/Messenger.Admin.Avalonia
+dotnet run --project src/Messenger.Owner.Avalonia
+```
+
+See [step 8a of the getting-started guide](docs/getting-started.md#step-8a-macos-and-windows-run-the-avalonia-apps)
+for the full walkthrough, including what to expect from each app.
+
 ### Deploying it
 
 ```bash
@@ -190,14 +218,21 @@ Full procedure, including backup and restore, is in the [deployment guide](docs/
 
 Three environment constraints shape what remains:
 
-1. **Code-signing certificates.** Signed MSI/EXE installers need an OV or EV certificate on
-   an HSM or token. It cannot be provisioned from this repository — supply it in the release
-   pipeline.
+1. **Code-signing certificates.** Signed EXE/installers (Windows) and notarization (macOS)
+   need a Windows OV/EV certificate and an Apple Developer ID, respectively, neither of which
+   can be provisioned from this repository. The `package` job in
+   `.github/workflows/ci.yml` publishes and uploads unsigned Windows/macOS builds of all three
+   Avalonia apps on every run, with commented-out `signtool`/`codesign`/`notarytool` steps
+   gated behind `secrets.WINDOWS_CODE_SIGN_CERT`/`secrets.APPLE_DEVELOPER_ID` so they activate
+   the moment those secrets are supplied — see
+   [docs/getting-started.md](docs/getting-started.md) for exactly which secrets are needed.
 2. **Active Directory.** LDAPS, Kerberos, and NTLM cannot be exercised without a domain
    controller. The sync engine is fully covered by tests through a provider abstraction, but
    the wire binding needs a real domain to build against.
-3. **Windows build agent.** WPF targets `net8.0-windows` and will not compile on Linux. The
-   CI job exists in `.github/workflows/ci.yml`, disabled until the client work lands.
+3. **Windows build agent.** WPF targets `net8.0-windows` and will not compile on Linux, so the
+   `windows-clients` job in `.github/workflows/ci.yml` is the only job that builds it, on a
+   `windows-latest` runner; it also builds the three Avalonia apps for `win-x64` on the same
+   runner for real Windows-toolchain coverage.
 
 ### Decisions made without sign-off
 

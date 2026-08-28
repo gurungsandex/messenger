@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Cross-platform Avalonia UI for the owner tier, which previously had no UI at all:
+    OwnerApi.cs/SupportHub.cs were only ever driven by tests or curl. Same pattern as
+    Messenger.Admin.Avalonia/Messenger.Client.Avalonia: Views + app bootstrap live here, the
+    ViewModels and OwnerApiClient/SupportHubClient live in Messenger.Client.Core
+    (Messenger.Client.Core.Owner / Messenger.Client.Core.Owner.ViewModels).
+  -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    <RuntimeIdentifiers>win-x64;osx-x64;osx-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <!--
+    Pinned to the 11.3.x line for the same reason as the other two Avalonia apps: 12.x's
+    source generators target a newer Roslyn than ships with the .NET 8 SDK on this machine, so
+    InitializeComponent silently never gets generated. Kept in lockstep with
+    Messenger.Client.Avalonia/Messenger.Admin.Avalonia.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.20" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.20" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.20" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.20" />
+    <PackageReference Include="Avalonia.Controls.DataGrid" Version="11.3.13" />
+    <PackageReference Include="Avalonia.Diagnostics" Version="11.3.20" Condition="'$(Configuration)' == 'Debug'" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Messenger.Contracts\Messenger.Contracts.csproj" />
+    <ProjectReference Include="..\Messenger.Client.Core\Messenger.Client.Core.csproj" />
+  </ItemGroup>
+
+</Project>

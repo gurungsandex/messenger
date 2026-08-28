@@ -825,4 +825,59 @@ public sealed class AdminApiTests : IAsyncLifetime
         Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
         Assert.Contains("frame-ancestors 'none'", response.Headers.GetValues("Content-Security-Policy").Single());
     }
+
+    // ---- Hub negotiate: unauthenticated and unmetered before the fix -------------------
+
+    /// <summary>
+    /// The negotiate request used to be reachable with no credential at all -- ChatHub only
+    /// aborted the connection in OnConnectedAsync, by which point negotiate had already handed
+    /// transport and connection details to the caller. It is now checked at the same gate
+    /// every other unauthenticated route is checked at.
+    /// </summary>
+    [SkippableFact]
+    public async Task Hub_negotiate_requires_authentication_headers()
+    {
+        Skip.If(BaseConnection is null, "MESSENGER_TEST_CONNECTION is not set.");
+
+        var response = await _client.PostAsync("/hubs/chat/negotiate?negotiateVersion=1", content: null);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    /// <summary>
+    /// The hub used to fall back to an <c>access_token</c> query parameter when the header was
+    /// absent -- exactly the mechanism that leaks a live session token into reverse-proxy and
+    /// web-server access logs. A valid token offered only in the query string, with no header,
+    /// must be refused just as completely as no token at all.
+    /// </summary>
+    [SkippableFact]
+    public async Task Hub_negotiate_rejects_a_valid_token_offered_only_as_a_query_string()
+    {
+        Skip.If(BaseConnection is null, "MESSENGER_TEST_CONNECTION is not set.");
+        await InstallLicenseAsync();
+        await SeedUserAsync("alice", "correct horse battery staple");
+        var token = await LoginAsync("alice", "correct horse battery staple");
+
+        var response = await _client.PostAsync(
+            $"/hubs/chat/negotiate?negotiateVersion=1&access_token={Uri.EscapeDataString(token)}", content: null);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    /// <summary>
+    /// Negotiate now carries the same "login" rate-limit policy as the login endpoint itself:
+    /// it is reachable without a credential, so leaving it unmetered would make it the
+    /// cheapest unauthenticated way to put load on the server.
+    /// </summary>
+    [SkippableFact]
+    public async Task Hub_negotiate_is_rate_limited()
+    {
+        Skip.If(BaseConnection is null, "MESSENGER_TEST_CONNECTION is not set.");
+
+        HttpResponseMessage? last = null;
+        for (var i = 0; i < 11; i++)
+            last = await _client.PostAsync("/hubs/chat/negotiate?negotiateVersion=1", content: null);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, last!.StatusCode);
+    }
 }

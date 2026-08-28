@@ -178,8 +178,15 @@ public sealed class ChatHub(
     private async Task<Core.Session?> AuthenticateAsync()
     {
         var http = Context.GetHttpContext();
-        var token = http?.Request.Headers[SessionTokenHeader].FirstOrDefault()
-                    ?? http?.Request.Query["access_token"].FirstOrDefault();
+
+        // No query-string fallback: a token in the URL ends up in reverse-proxy and web-server
+        // access logs, which have different retention and access rules than the session store
+        // itself. Both our own clients (Messenger.Client.Core.ChatHubClient) and the .NET
+        // SignalR client generally can set the header on every transport they use, including
+        // WebSockets, so nothing in this deployment needs the fallback. If a browser-JS client
+        // is ever added, its native WebSocket API cannot set custom headers and would need a
+        // narrowly scoped exception here -- not a blanket one.
+        var token = http?.Request.Headers[SessionTokenHeader].FirstOrDefault();
         var device = http?.Request.Headers[DeviceHeader].FirstOrDefault();
 
         if (string.IsNullOrEmpty(token) || string.IsNullOrEmpty(device)) return null;

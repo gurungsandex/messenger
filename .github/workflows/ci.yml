@@ -206,3 +206,126 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: dotnet build Messenger.sln --configuration Release
+
+      # The three Avalonia apps already build on Linux/macOS via the CrossPlatform slnf (see
+      # the macos-latest job below); building them here too, for the win-x64 RID specifically,
+      # is what actually proves the Windows-targeted output -- self-contained native deps,
+      # win-x64 packages -- resolves and compiles on a real Windows toolchain rather than only
+      # cross-compiling from another OS. `dotnet build` doesn't accept -r on a solution/slnf,
+      # only per project, so each Avalonia app is built individually.
+      - name: Build Avalonia clients for win-x64
+        run: |
+          dotnet build src/Messenger.Client.Avalonia --configuration Release -r win-x64 --self-contained false
+          dotnet build src/Messenger.Admin.Avalonia --configuration Release -r win-x64 --self-contained false
+          dotnet build src/Messenger.Owner.Avalonia --configuration Release -r win-x64 --self-contained false
+
+  # Mirrors build-and-test's build/test steps on macOS, which is the second of the two
+  # platforms the Avalonia apps ship on. No Postgres service is started here: it would just
+  # duplicate the Linux job's database coverage, and Server.Tests' database-backed suites
+  # already skip cleanly without MESSENGER_TEST_CONNECTION (as they do in this environment),
+  # so the run stays green while still exercising build + the OS-agnostic unit and headless-UI
+  # smoke tests on a real macOS toolchain.
+  macos-latest:
+    name: Build and test (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore
+        run: dotnet restore Messenger.CrossPlatform.slnf
+
+      - name: Build
+        run: dotnet build Messenger.CrossPlatform.slnf --no-restore --configuration Release -warnaserror
+
+      - name: Test
+        run: dotnet test Messenger.CrossPlatform.slnf --no-build --configuration Release --verbosity normal
+
+  # Publishes the three Avalonia apps for every platform they target, so a release has
+  # something to hand a tester without asking them to `dotnet run` from source. This is
+  # deliberately gated behind the build/test jobs across all three OSes -- there is no point
+  # packaging something that doesn't build or pass tests -- and it produces unsigned output:
+  # see the placeholder signing/notarization steps below, which no-op until the relevant
+  # secrets exist (docs/getting-started.md documents exactly which ones).
+  package:
+    name: Package Avalonia clients
+    needs: [build-and-test, windows-clients, macos-latest]
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+          - os: macos-latest
+            rid: osx-x64
+          - os: macos-latest
+            rid: osx-arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      WINDOWS_CODE_SIGN_CERT: ${{ secrets.WINDOWS_CODE_SIGN_CERT }}
+      APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish Messenger.Client.Avalonia (${{ matrix.rid }})
+        run: >
+          dotnet publish src/Messenger.Client.Avalonia
+          --configuration Release
+          --runtime ${{ matrix.rid }}
+          --self-contained true
+          -p:PublishSingleFile=true
+          -o publish/${{ matrix.rid }}/Messenger.Client.Avalonia
+
+      - name: Publish Messenger.Admin.Avalonia (${{ matrix.rid }})
+        run: >
+          dotnet publish src/Messenger.Admin.Avalonia
+          --configuration Release
+          --runtime ${{ matrix.rid }}
+          --self-contained true
+          -p:PublishSingleFile=true
+          -o publish/${{ matrix.rid }}/Messenger.Admin.Avalonia
+
+      - name: Publish Messenger.Owner.Avalonia (${{ matrix.rid }})
+        run: >
+          dotnet publish src/Messenger.Owner.Avalonia
+          --configuration Release
+          --runtime ${{ matrix.rid }}
+          --self-contained true
+          -p:PublishSingleFile=true
+          -o publish/${{ matrix.rid }}/Messenger.Owner.Avalonia
+
+      # Placeholder: Windows code signing (Authenticode). No-ops until a certificate is
+      # provisioned in repo secrets -- see docs/getting-started.md for exactly which secrets
+      # are needed. This step intentionally does not attempt an MSI/WiX build either; there is
+      # no installer project in this repo yet, only the raw self-contained publish output
+      # above.
+      - name: "Placeholder: sign Windows binaries"
+        if: ${{ matrix.os == 'windows-latest' && env.WINDOWS_CODE_SIGN_CERT != '' }}
+        shell: bash
+        run: |
+          echo "Would run: signtool sign /f \$WINDOWS_CODE_SIGN_CERT /fd SHA256 /tr <timestamp-url> /td SHA256 publish/${{ matrix.rid }}/**/*.exe"
+          echo "Not implemented: no certificate is provisioned in this environment."
+
+      # Placeholder: macOS code signing + notarization. No-ops until an Apple Developer ID
+      # and notarization credentials are provisioned in repo secrets -- see
+      # docs/getting-started.md. This does not attempt to build a .app bundle or .dmg; that
+      # packaging step and the codesign/notarytool calls both belong here once a Developer ID
+      # is available.
+      - name: "Placeholder: codesign and notarize macOS binaries"
+        if: ${{ matrix.os == 'macos-latest' && env.APPLE_DEVELOPER_ID != '' }}
+        run: |
+          echo "Would run: codesign --deep --force --options runtime --sign \"$APPLE_DEVELOPER_ID\" publish/${{ matrix.rid }}/Messenger.Client.Avalonia/Messenger.Client.Avalonia"
+          echo "Would run: xcrun notarytool submit <bundle.zip> --apple-id ... --team-id ... --wait"
+          echo "Not implemented: no Developer ID or notarization credentials are provisioned in this environment."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: messenger-avalonia-${{ matrix.rid }}
+          path: publish/${{ matrix.rid }}
+          if-no-files-found: error

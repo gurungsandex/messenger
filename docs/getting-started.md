@@ -366,6 +366,66 @@ useful information: it is the first time this code has been exercised by hand.
 
 ---
 
+## Step 8a — macOS and Windows: run the Avalonia apps
+
+Alongside the WPF apps above, this repository also ships three **Avalonia** apps that target
+the same server, the same routes, and (for Client/Admin) the same `Messenger.Client.Core`
+services and ViewModels as their WPF counterparts — but build and run on macOS as well as
+Windows. There's also a brand-new **Owner** app, since the Owner tier previously had no UI at
+all. All three build as part of `Messenger.CrossPlatform.slnf` and are covered by CI on Linux,
+macOS, and Windows with `Avalonia.Headless` smoke tests (login, load main view) — but, like
+the WPF apps, **none of them has been clicked through by a human on a real GUI yet**. If
+you're the first to run one, that's useful information; report back what you find.
+
+No separate SDK workload is needed — this is a plain `dotnet run` from the checkout you
+already have:
+
+```bash
+# Point at the server from steps 1-6. Omit MESSENGER_SERVER_URL if the server is on this
+# same machine and reachable at the default https://localhost:8443.
+export MESSENGER_SERVER_URL=https://localhost:8443
+
+dotnet run --project src/Messenger.Client.Avalonia
+dotnet run --project src/Messenger.Admin.Avalonia
+```
+
+Log in with the same accounts as step 8 (`admin` for the console, `alice`/`bob` for the
+client) and confirm the same checklist: login, live message delivery between two client
+instances, byte-identical file transfer, and — in the admin app — user/group management with
+the audit log reflecting each action.
+
+The Owner tier has its own server process and its own default port and env var, since it is
+separate vendor infrastructure rather than part of a customer deployment:
+
+```bash
+export MESSENGER_OWNER_SERVER_URL=https://localhost:8543   # default if unset
+
+dotnet run --project src/Messenger.Owner.Avalonia
+```
+
+Log in with the account seeded via `OWNER_BOOTSTRAP_USERNAME`/`OWNER_BOOTSTRAP_PASSWORD` when
+the Owner service first started. This app is intentionally minimal — a license list/issue/
+revoke screen and a basic support-chat view against `SupportHub` — functional scope only, not
+a polished product.
+
+**Packaged, signed builds are not available yet.** CI's `package` job (see
+`.github/workflows/ci.yml`) publishes self-contained builds of all three apps for `win-x64`,
+`osx-x64`, and `osx-arm64` on every run and uploads them as workflow artifacts, but none of
+that output is code-signed or notarized — none of the following secrets are configured in
+this repository, and each publish is unsigned until they are:
+
+| Secret | Needed for |
+| --- | --- |
+| `WINDOWS_CODE_SIGN_CERT` | Authenticode-signing the Windows `.exe` output (a `signtool` step in the `package` job is already wired up, gated on this secret being non-empty) |
+| `APPLE_DEVELOPER_ID` | `codesign`-signing the macOS binaries (gated the same way) |
+| Apple notarization credentials (app-specific password or API key, team ID) | `xcrun notarytool submit` after codesign, so Gatekeeper doesn't block the app on a Mac that didn't build it |
+
+Until those are supplied, treat the artifacts from the `package` CI job as unsigned
+developer builds: fine for the manual verification in this step, not for distributing outside
+a team that already trusts an unsigned binary from this source.
+
+---
+
 ## What is not finished
 
 Three of these will bite you during evaluation. They are limitations of the product today,
@@ -378,6 +438,7 @@ not of this guide.
 | **No first-admin provisioning** | A new install rejects every login, with nothing indicating why | The bootstrap tool in step 4 |
 | **Users created via the API must change their password before anything else works** | `POST /api/admin/users` returns 201, then that user's first login returns `mustChangePassword: true` and every other route refuses them until it is cleared | Call `POST /api/auth/change-password` once, using the initial password as `currentPassword`. See step 7 |
 | **WPF client and admin console are written but unverified** | Both apps compile (cross-targeted on Linux/macOS, natively on Windows) but have not been run by hand | See [step 8](#step-8-windows-only-run-the-wpf-apps) — needs a Windows machine |
+| **Avalonia client, admin, and Owner apps build and pass headless smoke tests, but are also unverified by hand** | All three build and run via `dotnet run` on macOS and Windows, and pass `Avalonia.Headless` smoke tests in CI, but no human has clicked through any of them yet | See [step 8a](#step-8a-macos-and-windows-run-the-avalonia-apps) |
 
 ### Built and tested, but not reachable from Linux/macOS
 
@@ -396,14 +457,31 @@ not of this guide.
 
 ### Known issues carried forward
 
-Recorded with reasoning in the [fourth review](fourth-review.md):
+The three items below were originally recorded with reasoning in the
+[fourth review](fourth-review.md) and are now fixed:
 
-- **Licence seat and session limits can be exceeded** by simultaneous requests — the checks
-  count-then-write with no locking. Self-correcting, and not a security boundary.
-- **Session tokens are accepted in the `access_token` query string** by the hub, so they can
-  land in reverse-proxy access logs.
-- **`/hubs/chat/negotiate` answers unauthenticated callers.** The connection is aborted at
-  authentication, but the negotiate step itself is open and unmetered.
+- ~~**Licence seat and session limits can be exceeded** by simultaneous requests — the checks
+  count-then-write with no locking.~~ **Fixed.** `LicenseEnforcementService` now takes a
+  `pg_advisory_xact_lock` before counting active sessions or active seats
+  (`AuthoriseLoginAsync`, `EnsureSeatAvailableAsync`), and every call site keeps that lock held
+  for the rest of its transaction until the row that consumes the slot — the new session or
+  the newly-activated user — is actually written (`Program.cs`'s login endpoint,
+  `AdminApi.cs`'s user-create and set-status routes). Covered by
+  `Concurrent_logins_at_the_session_limit_admit_exactly_the_permitted_number` in
+  `PostgresIntegrationTests.cs`.
+- ~~**Session tokens are accepted in the `access_token` query string** by the hub, so they can
+  land in reverse-proxy access logs.~~ **Fixed.** `ChatHub.AuthenticateAsync` no longer falls
+  back to the query string; only the `X-Session-Token` header is accepted, which
+  `Messenger.Client.Core.ChatHubClient` (used by every client in this repo) already sends on
+  every transport. Covered by
+  `Hub_negotiate_rejects_a_valid_token_offered_only_as_a_query_string` in
+  `AdminApiTests.cs`.
+- ~~**`/hubs/chat/negotiate` answers unauthenticated callers.** The connection is aborted at
+  authentication, but the negotiate step itself is open and unmetered.~~ **Fixed.** A
+  middleware ahead of the hub route in `Program.cs` now checks the session headers before
+  negotiate is allowed to proceed, and the route carries the same `"login"` rate-limit policy
+  as the login endpoint. Covered by `Hub_negotiate_requires_authentication_headers` and
+  `Hub_negotiate_is_rate_limited` in `AdminApiTests.cs`.
 
 ### The deliberate design decision to be aware of
 

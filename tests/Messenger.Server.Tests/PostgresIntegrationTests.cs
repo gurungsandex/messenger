@@ -3,6 +3,7 @@ using Npgsql;
 using Messenger.Core;
 using Messenger.Crypto;
 using Messenger.Data;
+using Messenger.Licensing;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -344,6 +345,108 @@ public sealed class PostgresIntegrationTests : IAsyncLifetime
 
         _db.ChangeTracker.Clear();
         Assert.Equal(1, await _db.Groups.CountAsync(g => g.Name == groupName && g.DeletedAt == null));
+    }
+
+    /// <summary>
+    /// Login-time session-limit enforcement used to count active sessions and then create one
+    /// as two separate, unlocked steps: two logins racing for the last free slot could both
+    /// read "under the limit" before either had committed its new session, admitting one more
+    /// concurrent session than the licence allows. <c>AuthoriseLoginAsync</c> now takes a
+    /// <c>pg_advisory_xact_lock</c> held for the rest of the caller's transaction, and this
+    /// test recreates the shape the login endpoint wraps around it -- one <see
+    /// cref="MessengerDbContext"/> per concurrent login, the licence check and the session
+    /// insert inside one transaction each -- to prove exactly the licensed number get in.
+    ///
+    /// Needs the real database for two reasons: <c>pg_advisory_xact_lock</c> has no SQLite
+    /// equivalent, and SQLite's single shared connection would serialise the race away even
+    /// if it did.
+    /// </summary>
+    [SkippableFact]
+    public async Task Concurrent_logins_at_the_session_limit_admit_exactly_the_permitted_number()
+    {
+        Skip.If(ConnectionString is null, "MESSENGER_TEST_CONNECTION is not set.");
+
+        const int limit = 4;
+        const int attempts = limit + 3;
+        var scoped = new NpgsqlConnectionStringBuilder(ConnectionString!) { Database = _schema }.ConnectionString;
+
+        var (vendorPrivate, vendorPublic) = LicenseDocument.GenerateVendorKeyPair();
+        var now = DateTimeOffset.UtcNow;
+        var payload = new LicensePayload
+        {
+            LicenseId = "LIC-RACE",
+            Customer = "Race Co",
+            IssuedAt = now.AddDays(-1),
+            NotBefore = now.AddDays(-1),
+            NotAfter = now.AddDays(365),
+            MaxSeats = 100,
+            MaxFileBytes = 1024 * 1024,
+            MaxSessionsPerUser = limit,
+            MaxSessionsTotal = limit,
+            IdleTimeoutSeconds = 900,
+            GracePeriodDays = 14,
+            Features = [],
+        };
+
+        var installer = new LicenseEnforcementService(_db, new LicenseValidator(vendorPublic), _audit);
+        await installer.InstallAsync(LicenseDocument.Issue(payload, vendorPrivate).ToFileFormat(), Guid.Empty);
+        _db.ChangeTracker.Clear();
+
+        var users = Enumerable.Range(0, attempts)
+            .Select(i => AddUser($"racer{i}_" + Guid.NewGuid().ToString("N")[..8]))
+            .ToList();
+
+        // A context per login, as the server has: DbContext is scoped per request, and the
+        // login endpoint opens the transaction the advisory lock lives in on that same
+        // context. Sharing one context across "concurrent" logins would serialise them and
+        // prove nothing about the lock.
+        var contexts = Enumerable.Range(0, attempts)
+            .Select(_ => new MessengerDbContext(
+                new DbContextOptionsBuilder<MessengerDbContext>().UseNpgsql(scoped).Options))
+            .ToList();
+
+        try
+        {
+            var barrier = new TaskCompletionSource();
+            var logins = contexts.Select((context, i) => Task.Run(async () =>
+            {
+                var license = new LicenseEnforcementService(
+                    context, new LicenseValidator(vendorPublic), new AuditService(context, new InMemoryAuditSigningKeyProvider()));
+                var sessions = new SessionService(context);
+
+                await barrier.Task;
+
+                await using var transaction = await context.Database.BeginTransactionAsync();
+                try
+                {
+                    var policy = await license.AuthoriseLoginAsync(users[i].Id);
+                    await sessions.CreateAsync(users[i], $"device-{i}", null, null, AuthMethod.Password, policy);
+                    await transaction.CommitAsync();
+                    return (Ok: true, Code: (string?)null);
+                }
+                catch (MessengerException ex)
+                {
+                    await transaction.RollbackAsync();
+                    return (Ok: false, Code: (string?)ex.Code);
+                }
+            })).ToList();
+
+            barrier.SetResult();
+            var results = await Task.WhenAll(logins);
+
+            // Exactly the licensed number get in; everyone else is turned away with the named
+            // limit code, not an opaque failure or -- the defect under test -- a silent
+            // over-admission.
+            Assert.Equal(limit, results.Count(r => r.Ok));
+            Assert.All(results.Where(r => !r.Ok), r => Assert.Equal(ErrorCode.TotalSessionLimit, r.Code));
+        }
+        finally
+        {
+            foreach (var context in contexts) await context.DisposeAsync();
+        }
+
+        _db.ChangeTracker.Clear();
+        Assert.Equal(limit, await _db.Sessions.CountAsync(s => s.RevokedAt == null));
     }
 
     /// <summary>Confirms the SQLite tick-converter is genuinely not applied on Npgsql.</summary>
