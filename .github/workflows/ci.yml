@@ -211,9 +211,13 @@ jobs:
       # the macos-latest job below); building them here too, for the win-x64 RID specifically,
       # is what actually proves the Windows-targeted output -- self-contained native deps,
       # win-x64 packages -- resolves and compiles on a real Windows toolchain rather than only
-      # cross-compiling from another OS.
+      # cross-compiling from another OS. `dotnet build` doesn't accept -r on a solution/slnf,
+      # only per project, so each Avalonia app is built individually.
       - name: Build Avalonia clients for win-x64
-        run: dotnet build Messenger.CrossPlatform.slnf --configuration Release -r win-x64 --self-contained false
+        run: |
+          dotnet build src/Messenger.Client.Avalonia --configuration Release -r win-x64 --self-contained false
+          dotnet build src/Messenger.Admin.Avalonia --configuration Release -r win-x64 --self-contained false
+          dotnet build src/Messenger.Owner.Avalonia --configuration Release -r win-x64 --self-contained false
 
   # Mirrors build-and-test's build/test steps on macOS, which is the second of the two
   # platforms the Avalonia apps ship on. No Postgres service is started here: it would just
